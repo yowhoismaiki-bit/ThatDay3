@@ -1,0 +1,4 @@
+node_modules/
+auth/
+data/database.json
+.env
