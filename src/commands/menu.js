@@ -1,7 +1,12 @@
+
 const config = require('../../config');
+
 module.exports = {
   name: 'menu',
-  run: async ({ sock, chat }) => sock.sendMessage(chat, { text:
+
+  run: async ({ sock, chat }) => {
+    return sock.sendMessage(chat, {
+      text:
 `╔═══『 ${config.botName} 』═══╗
 ║ ${config.communityName} • Humanity's Last Sanctuary
 ╚══════════════════════╝
@@ -10,20 +15,22 @@ module.exports = {
 .daily
 .work
 .balance
-.pay
+.donate <number> <amount>
 .deposit
 .withdraw
 
-🎰 CASINO (virtual Gold only)
+🎰 CASINO (Virtual Gold Only)
 .slots <bet>
 .coinflip <bet> <heads/tails>
 .dice <bet> <1-6>
 
-🎮 FUN
-.ping
+🎮 PERSONNEL
 .profile
 .leaderboard
+.ping
 
-Use .help <command> for help.
-` })
+Use .help for assistance.
+`
+    });
+  }
 };
