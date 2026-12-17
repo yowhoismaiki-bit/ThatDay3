@@ -8,9 +8,17 @@ const {
 
 const pino = require('pino');
 const config = require('./config');
+
 const menu = require('./src/commands/menu');
 const economy = require('./src/commands/economy');
 const basic = require('./src/commands/basic');
+
+function normalizeNumber(jid) {
+  return String(jid || '')
+    .split('@')[0]
+    .split(':')[0]
+    .replace(/\D/g, '');
+}
 
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState('./auth');
@@ -29,8 +37,6 @@ async function startBot() {
   let pairingCodeRequested = false;
 
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-
-    // Request a pairing code instead of displaying a QR.
     if (qr && !state.creds.registered && !pairingCodeRequested) {
       pairingCodeRequested = true;
 
@@ -80,7 +86,11 @@ async function startBot() {
       if (!message.message || message.key.fromMe) continue;
 
       const chat = message.key.remoteJid;
-      const sender = message.key.participant || chat;
+
+      // In groups, participant is the actual sender.
+      // In private chats, remoteJid is the sender.
+      const senderJid = message.key.participant || chat;
+      const sender = normalizeNumber(senderJid);
 
       const text =
         message.message.conversation ||
@@ -94,16 +104,34 @@ async function startBot() {
 
       const command = (commandRaw || '').toLowerCase();
 
-      const context = { sock, chat, sender, args, command, message };
+      const context = {
+        sock,
+        chat,
+        sender,
+        args,
+        command,
+        message
+      };
 
       try {
         if (command === 'menu') {
           await menu.run(context);
         } else if (
           [
-            'daily', 'work', 'balance', 'bal', 'profile',
-            'slots', 'coinflip', 'dice', 'leaderboard',
-            'pay', 'deposit', 'withdraw'
+            'daily',
+            'work',
+            'balance',
+            'bal',
+            'profile',
+            'slots',
+            'coinflip',
+            'dice',
+            'leaderboard',
+            'give',
+            'donate',
+            'pay',
+            'deposit',
+            'withdraw'
           ].includes(command)
         ) {
           await economy.run(context);
