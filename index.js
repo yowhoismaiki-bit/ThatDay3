@@ -7,6 +7,7 @@ const {
 } = require('@whiskeysockets/baileys');
 
 const pino = require('pino');
+const qrcode = require('qrcode-terminal');
 const config = require('./config');
 
 const menu = require('./src/commands/menu');
@@ -43,47 +44,24 @@ async function startBot() {
 
     sock.ev.on('creds.update', saveCreds);
 
-    let pairingCodeRequested = false;
-
     sock.ev.on('connection.update', async ({
       connection,
       lastDisconnect,
       qr
     }) => {
-      if (
-        qr &&
-        !state.creds.registered &&
-        !pairingCodeRequested
-      ) {
-        pairingCodeRequested = true;
 
-        try {
-          await new Promise(resolve => setTimeout(resolve, 3000));
+      // QR CODE LOGIN
+      if (qr && !state.creds.registered) {
+        console.log('\n================================');
+        console.log('FOUNDING TITAN QR CODE');
+        console.log('================================');
 
-          const phoneNumber =
-            process.env.BOT_PHONE_NUMBER?.replace(/\D/g, '');
+        qrcode.generate(qr, { small: true });
 
-          if (!phoneNumber) {
-            throw new Error(
-              'BOT_PHONE_NUMBER is missing in Render environment variables.'
-            );
-          }
-
-          const code = await sock.requestPairingCode(phoneNumber);
-
-          console.log('\n================================');
-          console.log('FOUNDING TITAN PAIRING CODE');
-          console.log('================================');
-          console.log(`Your pairing code: ${code}`);
-          console.log('================================');
-          console.log(
-            'WhatsApp > Linked devices > Link with phone number.'
-          );
-
-        } catch (error) {
-          console.error('PAIRING CODE ERROR:', error);
-          pairingCodeRequested = false;
-        }
+        console.log('================================');
+        console.log(
+          'WhatsApp > Linked devices > Link a device.'
+        );
       }
 
       if (connection === 'open') {
