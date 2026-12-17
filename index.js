@@ -20,32 +20,53 @@ function normalizeNumber(jid) {
     .replace(/\D/g, '');
 }
 
+let isStarting = false;
+let reconnectTimer = null;
+
 async function startBot() {
-  const { state, saveCreds } = await useMultiFileAuthState('./auth');
-  const { version } = await fetchLatestBaileysVersion();
+  if (isStarting) return;
+  isStarting = true;
 
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    logger: pino({ level: 'silent' }),
-    printQRInTerminal: false,
-    browser: [config.botName, 'Chrome', '1.0.0']
-  });
+  try {
+    const { state, saveCreds } =
+      await useMultiFileAuthState('./auth');
 
-  sock.ev.on('creds.update', saveCreds);
+    const { version } = await fetchLatestBaileysVersion();
 
-  let pairingCodeRequested = false;
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: 'info' }),
+      printQRInTerminal: false,
+      browser: [config.botName, 'Chrome', '1.0.0']
+    });
 
-  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-    if (qr && !state.creds.registered && !pairingCodeRequested) {
-      pairingCodeRequested = true;
+    sock.ev.on('creds.update', saveCreds);
 
-      (async () => {
+    let pairingCodeRequested = false;
+
+    sock.ev.on('connection.update', async ({
+      connection,
+      lastDisconnect,
+      qr
+    }) => {
+      if (
+        qr &&
+        !state.creds.registered &&
+        !pairingCodeRequested
+      ) {
+        pairingCodeRequested = true;
+
         try {
-          const phoneNumber = process.env.BOT_PHONE_NUMBER?.replace(/\D/g, '');
+          await new Promise(resolve => setTimeout(resolve, 3000));
+
+          const phoneNumber =
+            process.env.BOT_PHONE_NUMBER?.replace(/\D/g, '');
 
           if (!phoneNumber) {
-            throw new Error('BOT_PHONE_NUMBER is missing in Render environment variables.');
+            throw new Error(
+              'BOT_PHONE_NUMBER is missing in Render environment variables.'
+            );
           }
 
           const code = await sock.requestPairingCode(phoneNumber);
@@ -55,98 +76,125 @@ async function startBot() {
           console.log('================================');
           console.log(`Your pairing code: ${code}`);
           console.log('================================');
-          console.log('Enter this code in WhatsApp > Linked devices > Link with phone number.');
+          console.log(
+            'WhatsApp > Linked devices > Link with phone number.'
+          );
+
         } catch (error) {
-          console.error('Pairing code error:', error.message);
+          console.error('PAIRING CODE ERROR:', error);
           pairingCodeRequested = false;
         }
-      })();
-    }
-
-    if (connection === 'open') {
-      console.log(`\n${config.botName} connected for ${config.communityName}.`);
-    }
-
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-
-      if (code !== DisconnectReason.loggedOut) {
-        console.log('Connection closed. Reconnecting...');
-        startBot();
-      } else {
-        console.log('Logged out. Remove the auth folder and pair again.');
       }
-    }
-  });
 
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
-    if (type !== 'notify') return;
+      if (connection === 'open') {
+        console.log(
+          `\n${config.botName} connected for ${config.communityName}.`
+        );
+      }
 
-    for (const message of messages) {
-      if (!message.message || message.key.fromMe) continue;
+      if (connection === 'close') {
+        const error = lastDisconnect?.error;
+        const code = error?.output?.statusCode;
 
-      const chat = message.key.remoteJid;
-
-      // In groups, participant is the actual sender.
-      // In private chats, remoteJid is the sender.
-      const senderJid = message.key.participant || chat;
-      const sender = normalizeNumber(senderJid);
-
-      const text =
-        message.message.conversation ||
-        message.message.extendedTextMessage?.text ||
-        '';
-
-      if (!text.startsWith(config.prefix)) continue;
-
-      const [commandRaw, ...args] =
-        text.slice(config.prefix.length).trim().split(/\s+/);
-
-      const command = (commandRaw || '').toLowerCase();
-
-      const context = {
-        sock,
-        chat,
-        sender,
-        args,
-        command,
-        message
-      };
-
-      try {
-        if (command === 'menu') {
-          await menu.run(context);
-        } else if (
-          [
-            'daily',
-            'work',
-            'balance',
-            'bal',
-            'profile',
-            'slots',
-            'coinflip',
-            'dice',
-            'leaderboard',
-            'give',
-            'donate',
-            'pay',
-            'deposit',
-            'withdraw'
-          ].includes(command)
-        ) {
-          await economy.run(context);
-        } else if (['ping', 'help', 'owner'].includes(command)) {
-          await basic.run(context);
-        }
-      } catch (error) {
-        console.error(`Command .${command} failed:`, error);
-
-        await sock.sendMessage(chat, {
-          text: 'Something went wrong. Please try again.'
+        console.error('\nCONNECTION CLOSED DETAILS:', {
+          statusCode: code,
+          reason: DisconnectReason[code] || 'Unknown',
+          message: error?.message,
+          stack: error?.stack
         });
+
+        if (code === DisconnectReason.loggedOut) {
+          console.error(
+            'WhatsApp logged out. A fresh pairing is required.'
+          );
+          return;
+        }
+
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+
+        console.log('Reconnecting in 5 seconds...');
+
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          isStarting = false;
+          startBot().catch(console.error);
+        }, 5000);
       }
-    }
-  });
+    });
+
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
+      if (type !== 'notify') return;
+
+      for (const message of messages) {
+        if (!message.message || message.key.fromMe) continue;
+
+        const chat = message.key.remoteJid;
+        const senderJid = message.key.participant || chat;
+        const sender = normalizeNumber(senderJid);
+
+        const text =
+          message.message.conversation ||
+          message.message.extendedTextMessage?.text ||
+          '';
+
+        if (!text.startsWith(config.prefix)) continue;
+
+        const [commandRaw, ...args] =
+          text.slice(config.prefix.length).trim().split(/\s+/);
+
+        const command = (commandRaw || '').toLowerCase();
+
+        const context = {
+          sock,
+          chat,
+          sender,
+          args,
+          command,
+          message
+        };
+
+        try {
+          if (command === 'menu') {
+            await menu.run(context);
+          } else if (
+            [
+              'daily',
+              'work',
+              'balance',
+              'bal',
+              'profile',
+              'slots',
+              'coinflip',
+              'dice',
+              'leaderboard',
+              'give',
+              'donate',
+              'pay',
+              'deposit',
+              'withdraw'
+            ].includes(command)
+          ) {
+            await economy.run(context);
+          } else if (
+            ['ping', 'help', 'owner'].includes(command)
+          ) {
+            await basic.run(context);
+          }
+        } catch (error) {
+          console.error(`Command .${command} failed:`, error);
+
+          await sock.sendMessage(chat, {
+            text: 'Something went wrong. Please try again.'
+          });
+        }
+      }
+    });
+
+  } catch (error) {
+    console.error('BOT START ERROR:', error);
+    isStarting = false;
+    throw error;
+  }
 }
 
-startBot().catch(error => console.error('Bot failed to start:', error));
+startBot().catch(console.error);
